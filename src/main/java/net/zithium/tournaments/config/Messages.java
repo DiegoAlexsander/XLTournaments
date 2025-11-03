@@ -18,6 +18,10 @@ public enum Messages {
     RELOAD("general.reload"),
     NO_PERMISSION("general.no_permission"),
 
+    NOT_MASTER_SERVER("multi_server.not_master_server"),
+    CURRENT_SERVER("multi_server.current_server"),
+    MASTER_REQUIRED("multi_server.master_required"),
+
     FORCE_UPDATED_TOURNAMENTS("tournament.force_updated_tournaments"),
     ALREADY_PARTICIPATING("tournament.already_participating"),
     NOT_ENOUGH_FUNDS("tournament.not_enough_funds"),
@@ -32,7 +36,10 @@ public enum Messages {
     ALREADY_STOPPED("tournament.already_stopped"),
     ALREADY_STARTED("tournament.already_started"),
     FORCE_JOIN_PLAYER("tournament.force_join_player"),
-    FORCE_JOIN_ALL("tournament.force_join_all");
+    FORCE_JOIN_ALL("tournament.force_join_all"),
+    POINTS_SET("tournament.points_set"),
+    PLAYER_NOT_IN_TOURNAMENT("tournament.player_not_in_tournament"),
+    INVALID_POINTS_AMOUNT("tournament.invalid_points_amount");
 
     private static FileConfiguration config;
     private final String path;

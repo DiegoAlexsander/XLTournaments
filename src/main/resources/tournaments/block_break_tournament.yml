@@ -5,7 +5,44 @@
 # Should this tournament be enabled and loaded?
 enabled: true
 
-# Worlds listed in here will not have the tournament active.
+# ===================================
+#  MULTI-SERVER WORLD CONFIGURATION
+# ===================================
+# This section controls which servers and worlds can contribute to this tournament.
+# 
+# Format:
+#   server_id:
+#     - world1
+#     - world2
+#
+# Rules:
+#  1. If a server is NOT listed here, it will be DISABLED for this tournament
+#  2. If a server is listed with an empty list ([]), ALL worlds in that server are ENABLED
+#  3. If a server is listed with specific worlds, ONLY those worlds are ENABLED
+#
+# Examples:
+#  Enable all worlds in the lobby server:
+#    lobby: []
+#
+#  Enable only specific worlds in survival:
+#    survival:
+#      - world
+#      - world_nether
+#
+#  Disable skyblock completely:
+#    (don't list it here)
+#
+enabled_servers:
+  lobby: []  # All worlds enabled in lobby
+  survival:
+    - world
+    - world_nether
+    - world_the_end
+  # skyblock server is disabled (not listed)
+
+# DEPRECATED: Use 'enabled_servers' instead
+# This field is kept for backwards compatibility with single-server mode
+# In multi-server mode, this field is IGNORED
 disabled_worlds: [ example_world, another_world ]
 
 # Should we exclude placed blocks from counting towards the BLOCK_BREAK objective?
@@ -32,12 +69,20 @@ objective: BLOCK_BREAK
 # Min: 10
 leaderboard_refresh: 60
 
+# Force Rejoin - Automatically add all online players when tournament starts/restarts
+# This is useful for HOURLY/DAILY/WEEKLY/MONTHLY/TEST tournaments that restart automatically
+# When enabled, all eligible online players will be automatically added to the tournament
+# Respects permission requirements, disabled worlds, and disabled gamemodes
+# Default: false
+force_rejoin: false
+
 # Available Timeline Types:
 # - SPECIFIC (see times below)
-# - HOURLY - Starts and stops a tournament on the hour.
-# - DAILY
-# - WEEKLY
-# - MONTHLY
+# - HOURLY - Starts and stops a tournament on the hour (00:00-00:59, 01:00-01:59, etc.)
+# - DAILY - Starts at 00:00 and ends at 23:59:59 each day
+# - WEEKLY - Starts Monday 00:00 and ends Sunday 23:59:59
+# - MONTHLY - Starts on 1st at 00:00 and ends on last day at 23:59:59
+# - TEST - FOR TESTING ONLY! Runs every 5 minutes (XX:00-XX:04, XX:05-XX:09, XX:10-XX:14, etc.)
 # If SPECIFIC is selected, configure the times below
 timeline: WEEKLY
 

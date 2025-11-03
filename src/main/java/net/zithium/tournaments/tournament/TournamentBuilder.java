@@ -8,10 +8,12 @@ package net.zithium.tournaments.tournament;
 import net.zithium.tournaments.XLTournamentsPlugin;
 import net.zithium.tournaments.exception.ObjectiveNotFoundException;
 import net.zithium.tournaments.exception.TournamentLoadException;
+import net.zithium.tournaments.multiserver.MultiServerManager;
 import net.zithium.tournaments.objective.ObjectiveManager;
 import net.zithium.tournaments.objective.XLObjective;
 import net.zithium.tournaments.utility.Timeline;
 import org.bukkit.GameMode;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.permissions.Permission;
 
@@ -27,18 +29,29 @@ import java.util.Map;
 public class TournamentBuilder {
 
     private final Tournament tournament;
+    private final XLTournamentsPlugin plugin;
 
     public TournamentBuilder(XLTournamentsPlugin plugin, String identifier) {
+        this.plugin = plugin;
         tournament = new Tournament(plugin, identifier);
     }
 
     public TournamentBuilder loadFromFile(ObjectiveManager objectiveManager, FileConfiguration config) {
+        // Register enabled_servers configuration for multi-server mode
+        MultiServerManager multiServerManager = plugin.getMultiServerManager();
+        if (multiServerManager != null && multiServerManager.isEnabled()) {
+            ConfigurationSection enabledServersSection = config.getConfigurationSection("enabled_servers");
+            if (enabledServersSection != null) {
+                multiServerManager.registerTournamentConfig(tournament.getIdentifier(), config);
+            }
+        }
+        
         // Check for challenge type
         if (config.getBoolean("challenge.enabled")) {
             withChallengeGoal(config.getInt("challenge.goal"));
         }
 
-        // Disabled worlds
+        // Disabled worlds (legacy, used in single-server mode)
         withDisabledWorlds(config.getStringList("disabled_worlds"));
 
         if (config.contains("disabled_gamemodes")) {
@@ -92,6 +105,11 @@ public class TournamentBuilder {
 
         // Leaderboard update time
         withUpdateTime(config.getInt("leaderboard_refresh", 60));
+
+        // Force rejoin setting (for automatic tournament restarts)
+        if (config.contains("force_rejoin")) {
+            withForceRejoin(config.getBoolean("force_rejoin"));
+        }
 
         // Participation settings
         if (config.getBoolean("participation.automatic")) {
@@ -200,6 +218,11 @@ public class TournamentBuilder {
 
     public TournamentBuilder withZoneId(ZoneId zoneId) {
         tournament.setZoneId(zoneId);
+        return this;
+    }
+
+    public TournamentBuilder withForceRejoin(boolean forceRejoin) {
+        tournament.setForceRejoin(forceRejoin);
         return this;
     }
 

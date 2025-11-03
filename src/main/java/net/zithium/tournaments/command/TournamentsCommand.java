@@ -14,8 +14,10 @@ import org.bukkit.entity.Player;
 
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Command("tournament")
@@ -35,6 +37,25 @@ public class TournamentsCommand extends CommandBase {
     @Default
     public void defaultCommand(final Player player) {
         plugin.getMenuManager().getTournamentGui().openInventory(player);
+    }
+    
+    /**
+     * Checks if multi-server is enabled and if this is the master server.
+     * If multi-server is enabled but this is NOT the master, sends error message.
+     * @return true if allowed to execute, false if should be blocked
+     */
+    private boolean checkMasterServer(final CommandSender sender) {
+        if (plugin.getConfig().getBoolean("multi_server.enabled", false)) {
+            boolean isMaster = plugin.getConfig().getBoolean("multi_server.master", false);
+            if (!isMaster) {
+                String serverId = plugin.getConfig().getString("multi_server.server_id", "unknown");
+                Messages.NOT_MASTER_SERVER.send(sender);
+                Messages.CURRENT_SERVER.send(sender, "{SERVER}", serverId);
+                Messages.MASTER_REQUIRED.send(sender);
+                return false;
+            }
+        }
+        return true;
     }
 
     @SubCommand("help")
@@ -76,11 +97,21 @@ public class TournamentsCommand extends CommandBase {
     @Permission({"tournaments.admin", "tournaments.command.update"})
     @WrongUsage("&c/tournament update")
     public void updateSubCommand(final CommandSender sender) {
+        // Multi-server: Only master server can force update
+        if (!checkMasterServer(sender)) return;
+        
         for (Tournament tournament : plugin.getTournamentManager().getTournaments()) {
             if (tournament.getStatus() == TournamentStatus.ACTIVE) {
                 tournament.update();
             }
         }
+        
+        // Multi-server: Notify all servers to update their tournaments
+        if (plugin.getConfig().getBoolean("multi_server.enabled", false) 
+            && plugin.getMultiServerManager() != null) {
+            plugin.getMultiServerManager().publishForceUpdate();
+        }
+        
         Messages.FORCE_UPDATED_TOURNAMENTS.send(sender);
     }
 
@@ -96,21 +127,55 @@ public class TournamentsCommand extends CommandBase {
         }
 
         Tournament tournament = optionalTournament.get();
+        boolean multiServerEnabled = plugin.getConfig().getBoolean("multi_server.enabled", false);
+
+        // Get total participant count (from Redis in multi-server, or local in single-server)
+        int totalParticipants = tournament.getParticipants().size();
+        if (multiServerEnabled && plugin.getMultiServerManager() != null) {
+            Map<UUID, Integer> leaderboard = plugin.getMultiServerManager().getSyncedLeaderboard(tournament.getIdentifier());
+            totalParticipants = leaderboard.size();
+        }
 
         sender.sendMessage("");
         sender.sendMessage(ColorUtil.color("&b&lTournament Information"));
         sender.sendMessage("");
         sender.sendMessage(ColorUtil.color("&bIdentifier: &f" + tournament.getIdentifier()));
         sender.sendMessage(ColorUtil.color("&bStatus: &f" + tournament.getStatus().toString()));
-        sender.sendMessage(ColorUtil.color("&bParticipants Amount: &f" + tournament.getParticipants().size()));
+        sender.sendMessage(ColorUtil.color("&bParticipants Amount: &f" + totalParticipants));
         sender.sendMessage(ColorUtil.color("&bObjective: &f" + tournament.getObjective().getIdentifier()));
         sender.sendMessage(ColorUtil.color("&bTimeline: &f" + tournament.getTimeline()));
         sender.sendMessage(ColorUtil.color("&bTimezone: &f" + tournament.getZoneId().getId()));
         sender.sendMessage(ColorUtil.color("&bStart Date: &f" + DateTimeFormatter.ofPattern("yyyy/MM/dd - hh:mm:ss").format(tournament.getStartDate())));
         sender.sendMessage(ColorUtil.color("&bEnd Date: &f" + DateTimeFormatter.ofPattern("yyyy/MM/dd - hh:mm:ss").format(tournament.getEndDate())));
-        sender.sendMessage(ColorUtil.color("&bDisabled Worlds: &f" + tournament.getDisabledWorlds()));
+        
+        // Multi-server: Show enabled servers and worlds instead of disabled_worlds
+        if (multiServerEnabled && plugin.getMultiServerManager() != null) {
+            Map<String, List<String>> enabledServers = plugin.getMultiServerManager().getEnabledServersConfig(tournament.getIdentifier());
+            
+            if (enabledServers.isEmpty()) {
+                sender.sendMessage(ColorUtil.color("&bEnabled Servers: &fAll servers (legacy mode)"));
+                sender.sendMessage(ColorUtil.color("&bDisabled Worlds: &f" + tournament.getDisabledWorlds()));
+            } else {
+                sender.sendMessage(ColorUtil.color("&bEnabled Servers Configuration:"));
+                for (Map.Entry<String, List<String>> entry : enabledServers.entrySet()) {
+                    String serverName = entry.getKey();
+                    List<String> worlds = entry.getValue();
+                    
+                    if (worlds.isEmpty()) {
+                        sender.sendMessage(ColorUtil.color("  &e" + serverName + "&7: &fAll worlds"));
+                    } else {
+                        sender.sendMessage(ColorUtil.color("  &e" + serverName + "&7: &f" + String.join(", ", worlds)));
+                    }
+                }
+            }
+        } else {
+            // Single-server mode: Show disabled worlds
+            sender.sendMessage(ColorUtil.color("&bDisabled Worlds: &f" + tournament.getDisabledWorlds()));
+        }
+        
         sender.sendMessage(ColorUtil.color("&bDisabled Gamemodes: &f" + tournament.getDisabledGamemodes()));
         sender.sendMessage(ColorUtil.color("&bAutomatic Participation: &f" + tournament.isAutomaticParticipation()));
+        sender.sendMessage(ColorUtil.color("&bForce Rejoin: &f" + tournament.isForceRejoin()));
         sender.sendMessage(ColorUtil.color("&bParticipation Cost: &f" + tournament.getParticipationCost()));
         org.bukkit.permissions.Permission permission = tournament.getParticipationPermission();
         sender.sendMessage(ColorUtil.color("&bParticipation Permission: &f" + (permission == null ? "N/A" : permission.getName())));
@@ -125,6 +190,9 @@ public class TournamentsCommand extends CommandBase {
     @WrongUsage("&c/tournament clear <tournament>")
     @Completion("#tournaments")
     public void clearSubCommand(final CommandSender sender, final String input) {
+        // Multi-server: Only master server can clear tournaments
+        if (!checkMasterServer(sender)) return;
+        
         Optional<Tournament> optionalTournament = plugin.getTournamentManager().getTournament(input);
         if (optionalTournament.isEmpty()) {
             sender.sendMessage(ColorUtil.color("&cCould not find tournament with that ID"));
@@ -140,22 +208,129 @@ public class TournamentsCommand extends CommandBase {
     @Permission({"tournaments.admin", "tournaments.command.clearplayer"})
     @WrongUsage("&c/tournament clearplayer <player> <tournament>")
     @Completion({"#players", "#tournaments"})
-    public void clearPlayerSubCommand(final CommandSender sender, final Player target, final String input) {
+    public void clearPlayerSubCommand(final CommandSender sender, final String playerName, final String tournamentId) {
+        // Multi-server: Only master server can clear player data
+        if (!checkMasterServer(sender)) return;
 
-        if (target == null) {
-            sender.sendMessage(ColorUtil.color("&cPlayer is invalid or offline."));
-            return;
-        }
-
-        Optional<Tournament> optionalTournament = plugin.getTournamentManager().getTournament(input);
+        // Get tournament
+        Optional<Tournament> optionalTournament = plugin.getTournamentManager().getTournament(tournamentId);
         if (optionalTournament.isEmpty()) {
             sender.sendMessage(ColorUtil.color("&cCould not find tournament with that ID"));
             return;
         }
 
         Tournament tournament = optionalTournament.get();
-        tournament.clearParticipant(target.getUniqueId());
-        Messages.TOURNAMENT_CLEARED_PLAYER.send(sender, "{TOURNAMENT}", tournament.getIdentifier(), "{PLAYER}", target.getName());
+        
+        // Try to find player UUID from tournament participants
+        UUID playerUuid = null;
+        boolean multiServerEnabled = plugin.getConfig().getBoolean("multi_server.enabled", false);
+        
+        // Get all participants (from Redis in multi-server, or local in single-server)
+        Map<UUID, Integer> allParticipants = tournament.getParticipants();
+        if (multiServerEnabled && plugin.getMultiServerManager() != null) {
+            allParticipants = plugin.getMultiServerManager().getSyncedLeaderboard(tournament.getIdentifier());
+        }
+        
+        // Search for player by exact name match (case-sensitive)
+        for (Map.Entry<UUID, Integer> entry : allParticipants.entrySet()) {
+            @SuppressWarnings("deprecation")
+            org.bukkit.OfflinePlayer offlinePlayer = org.bukkit.Bukkit.getOfflinePlayer(entry.getKey());
+            if (offlinePlayer.getName() != null && offlinePlayer.getName().equals(playerName)) {
+                playerUuid = entry.getKey();
+                break;
+            }
+        }
+        
+        // If still not found, player is not in tournament
+        if (playerUuid == null) {
+            sender.sendMessage(ColorUtil.color("&cThis player is not in this tournament."));
+            sender.sendMessage(ColorUtil.color("&7Tip: Player name is case-sensitive. Check exact capitalization with /tournament info " + tournamentId));
+            return;
+        }
+        
+        // Clear participant (works offline!)
+        tournament.clearParticipant(playerUuid);
+        Messages.TOURNAMENT_CLEARED_PLAYER.send(sender, "{TOURNAMENT}", tournament.getIdentifier(), "{PLAYER}", playerName);
+    }
+
+    @SubCommand("set")
+    @Permission({"tournaments.admin", "tournaments.command.set"})
+    @WrongUsage("&c/tournament set <player> <tournament> <points>")
+    @Completion({"#players", "#tournaments", "#range:1-1000"})
+    public void setPointsSubCommand(final CommandSender sender, final String playerName, final String tournamentId, final String pointsStr) {
+        // Multi-server: Only master server can set points
+        if (!checkMasterServer(sender)) return;
+        
+        // Validate tournament exists
+        Optional<Tournament> optionalTournament = plugin.getTournamentManager().getTournament(tournamentId);
+        if (!optionalTournament.isPresent()) {
+            sender.sendMessage(ColorUtil.color("&cTournament not found: &f" + tournamentId));
+            return;
+        }
+        
+        Tournament tournament = optionalTournament.get();
+        
+        // Validate points amount is a number
+        int points;
+        try {
+            points = Integer.parseInt(pointsStr);
+        } catch (NumberFormatException e) {
+            Messages.INVALID_POINTS_AMOUNT.send(sender);
+            return;
+        }
+        
+        // Validate points are not negative
+        if (points < 0) {
+            Messages.INVALID_POINTS_AMOUNT.send(sender);
+            sender.sendMessage(ColorUtil.color("&cPoints cannot be negative."));
+            return;
+        }
+        
+        // Try to find player UUID from tournament participants
+        UUID playerUuid = null;
+        boolean multiServerEnabled = plugin.getConfig().getBoolean("multi_server.enabled", false);
+        
+        // Get all participants (from Redis in multi-server, or local in single-server)
+        Map<UUID, Integer> allParticipants = tournament.getParticipants();
+        if (multiServerEnabled && plugin.getMultiServerManager() != null) {
+            allParticipants = plugin.getMultiServerManager().getSyncedLeaderboard(tournament.getIdentifier());
+        }
+        
+        // Search for player by name (case-sensitive)
+        for (Map.Entry<UUID, Integer> entry : allParticipants.entrySet()) {
+            UUID uuid = entry.getKey();
+            String name = Bukkit.getOfflinePlayer(uuid).getName();
+            if (name != null && name.equals(playerName)) {
+                playerUuid = uuid;
+                break;
+            }
+        }
+        
+        // If player not found in tournament, they can't receive points
+        if (playerUuid == null) {
+            Messages.PLAYER_NOT_IN_TOURNAMENT.send(sender, "{PLAYER}", playerName, "{TOURNAMENT}", tournamentId);
+            sender.sendMessage(ColorUtil.color("&7Tip: Player must be participating in the tournament to set points."));
+            sender.sendMessage(ColorUtil.color("&7Tip: Player name is case-sensitive. Check exact capitalization with /tournament info " + tournamentId));
+            return;
+        }
+        
+        // Get old score before setting new one
+        int oldScore = tournament.getParticipants().getOrDefault(playerUuid, 0);
+        if (multiServerEnabled && plugin.getMultiServerManager() != null) {
+            Map<UUID, Integer> currentLeaderboard = plugin.getMultiServerManager().getSyncedLeaderboard(tournament.getIdentifier());
+            oldScore = currentLeaderboard.getOrDefault(playerUuid, oldScore);
+        }
+        
+        // Set points to player (replace=true means SET instead of ADD)
+        // Works offline! addScore handles multi-server sync
+        tournament.addScore(playerUuid, points, true, true);
+        
+        Messages.POINTS_SET.send(sender, 
+            "{POINTS}", String.valueOf(points),
+            "{PLAYER}", playerName,
+            "{TOURNAMENT}", tournamentId,
+            "{NEW_SCORE}", String.valueOf(points)
+        );
     }
 
     @SubCommand("list")
@@ -170,6 +345,9 @@ public class TournamentsCommand extends CommandBase {
     @WrongUsage("&c/tournament end <tournament>")
     @Completion("#tournaments")
     public void endSubCommand(final CommandSender sender, final String input) {
+        // Multi-server: Only master server can end tournaments
+        if (!checkMasterServer(sender)) return;
+        
         Optional<Tournament> optionalTournament = plugin.getTournamentManager().getTournament(input);
 
         if (optionalTournament.isPresent()) {
@@ -180,7 +358,7 @@ public class TournamentsCommand extends CommandBase {
             } else {
                 tournament.stop();
                 tournament.setStatus(TournamentStatus.ENDED);
-                Bukkit.getScheduler().runTaskAsynchronously(plugin, tournament::clearParticipants);
+                // Removed duplicate clearParticipants() call - already handled in stop() method
                 Messages.STOPPED_TOURNAMENT.send(sender, "{TOURNAMENT}", tournament.getIdentifier());
             }
         } else {
@@ -193,6 +371,9 @@ public class TournamentsCommand extends CommandBase {
     @WrongUsage("&c/tournament start <tournament>")
     @Completion("#tournaments")
     public void startSubCommand(final CommandSender sender, final String input) {
+        // Multi-server: Only master server can start tournaments
+        if (!checkMasterServer(sender)) return;
+        
         Optional<Tournament> optionalTournament = plugin.getTournamentManager().getTournament(input);
 
         if (optionalTournament.isPresent()) {
@@ -216,6 +397,8 @@ public class TournamentsCommand extends CommandBase {
     @WrongUsage("&c/tournament forcejoin <player/all> <tournament>")
     @Completion({"#players", "#tournaments"})
     public void forceJoinCommand(final CommandSender sender, final String targetInput, final String tournamentInput) {
+        // Multi-server: Only master server can force join players
+        if (!checkMasterServer(sender)) return;
 
         Optional<Tournament> optionalTournament = plugin.getTournamentManager().getTournament(tournamentInput);
 
@@ -231,6 +414,12 @@ public class TournamentsCommand extends CommandBase {
         if (targetInput.equalsIgnoreCase("all")) {
             for (Player player : Bukkit.getOnlinePlayers()) {
                 tournament.addParticipant(player.getUniqueId(), 0, true);
+                
+                // Execute join actions for the player
+                if (tournament.getParticipationActions() != null && !tournament.getParticipationActions().isEmpty()) {
+                    plugin.getActionManager().executeActions(player, tournament.getParticipationActions());
+                }
+                
                 Messages.FORCE_JOIN_PLAYER.send(sender, "{PLAYER}", player.getName(), "{TOURNAMENT}", tournament.getIdentifier());
             }
             Messages.FORCE_JOIN_ALL.send(sender, "{TOURNAMENT}", tournament.getIdentifier());
@@ -252,6 +441,12 @@ public class TournamentsCommand extends CommandBase {
 
         // Add the player to the tournament
         tournament.addParticipant(targetPlayer.getUniqueId(), 0, true);
+        
+        // Execute join actions for the player
+        if (tournament.getParticipationActions() != null && !tournament.getParticipationActions().isEmpty()) {
+            plugin.getActionManager().executeActions(targetPlayer, tournament.getParticipationActions());
+        }
+        
         Messages.FORCE_JOIN_PLAYER.send(sender, "{PLAYER}", targetPlayer.getName(), "{TOURNAMENT}", tournament.getIdentifier());
     }
 

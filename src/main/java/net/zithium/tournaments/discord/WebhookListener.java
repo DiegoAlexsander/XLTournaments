@@ -26,6 +26,15 @@ public class WebhookListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH)
     public void onTournamentEnd(@NotNull TournamentEndEvent event) {
+        
+        // CRITICAL: Only master server should send Discord webhooks to prevent duplicates!
+        boolean multiServerEnabled = plugin.getConfig().getBoolean("multi_server.enabled", false);
+        boolean isMasterServer = plugin.getConfig().getBoolean("multi_server.master", false);
+        
+        if (multiServerEnabled && !isMasterServer) {
+            plugin.getLogger().info("Skipping Discord webhook - this is not the master server.");
+            return;
+        }
 
         Tournament tournament = event.getTournament();
         plugin.getLogger().log(Level.INFO, "Tournament 1st placement: " + tournament.getPlayerFromPosition(1));

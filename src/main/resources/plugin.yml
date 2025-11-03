@@ -8,3 +8,4 @@ softdepend: [Vault, PlaceholderAPI]
 commands:
   tournament:
     description: Main command.
+    aliases: [tournaments]

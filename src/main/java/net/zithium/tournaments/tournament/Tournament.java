@@ -10,6 +10,7 @@ import net.zithium.tournaments.action.ActionManager;
 import net.zithium.tournaments.events.CompletedChallengeEvent;
 import net.zithium.tournaments.events.TournamentEndEvent;
 import net.zithium.tournaments.events.TournamentStartEvent;
+import net.zithium.tournaments.multiserver.MultiServerManager;
 import net.zithium.tournaments.objective.XLObjective;
 import net.zithium.tournaments.storage.StorageHandler;
 import net.zithium.tournaments.utility.TimeUtil;
@@ -55,6 +56,7 @@ public class Tournament {
     private Permission participationPermission;
     private double participationCost;
     private List<String> participationActions;
+    private boolean forceRejoin;  // New: Force players to auto-rejoin when tournament restarts
     private final Map<UUID, Integer> participants;
     private Map<UUID, Integer> sortedParticipants;
 
@@ -71,6 +73,7 @@ public class Tournament {
         this.challengeGoal = -1;
         this.leaderboardRefresh = 60;
         this.automaticParticipation = false;
+        this.forceRejoin = false;  // Default: don't force rejoin
         this.updating = false;
         this.participationCost = 0.0;
         this.participationActions = new ArrayList<>();
@@ -107,10 +110,23 @@ public class Tournament {
      */
     public void start(boolean clearParticipants) {
         if (debug()) plugin.getLogger().log(Level.INFO, "Executing tournament start.");
+        
+        // Multi-server: Only master can start tournaments with lifecycle events
+        MultiServerManager multiServerManager = plugin.getMultiServerManager();
+        boolean isMultiServer = multiServerManager != null && multiServerManager.isEnabled();
+        boolean isMaster = multiServerManager != null && multiServerManager.isMasterServer();
+        
+        if (isMultiServer && !isMaster && clearParticipants) {
+            // Non-master servers don't initiate starts, they react to Pub/Sub
+            if (debug()) plugin.getLogger().log(Level.WARNING, "Non-master server attempted to start tournament. Use master server!");
+            return;
+        }
+        
         // If it's the first time, asynchronously clear participants.
         if (clearParticipants) {
             if (debug()) plugin.getLogger().log(Level.INFO, "Clearing tournament participants.");
-            Bukkit.getScheduler().runTaskAsynchronously(plugin, this::clearParticipants);
+            // Don't publish tournament clear event when starting - this would confuse slaves
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> this.clearParticipants(false));
 
             // If there are start actions defined, execute them for all online players.
             if (!startActions.isEmpty()) {
@@ -123,6 +139,12 @@ public class Tournament {
         status = TournamentStatus.ACTIVE;
 
         gameUniqueId = UUID.randomUUID();
+        
+        // Multi-server: Clear reward delivery tracking for new tournament instance (ALWAYS clear rewards on start)
+        if (isMultiServer && isMaster) {
+            if (debug()) plugin.getLogger().log(Level.INFO, "Clearing reward delivery tracking for new tournament");
+            multiServerManager.clearRewardDeliveryTracking(identifier);
+        }
 
         // Schedule a task to periodically update the tournament (asynchronously).
         updateTask = Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, () -> {
@@ -130,10 +152,61 @@ public class Tournament {
             if (!isUpdating()) update();
         }, 0, leaderboardRefresh * 20L);
 
+        // Multi-server: Publish lifecycle event to network (always notify slaves)
+        if (isMultiServer && isMaster) {
+            multiServerManager.publishLifecycleEvent("START", identifier);
+            multiServerManager.publishStateChange(identifier, "ACTIVE");
+        }
+
         // Trigger a TournamentStartEvent to notify other plugins.
         Bukkit.getScheduler().runTask(plugin, () ->
                 Bukkit.getPluginManager().callEvent(new TournamentStartEvent(this))
         );
+        
+        // Force rejoin: Automatically add all online players when tournament starts/restarts
+        if (forceRejoin) {
+            if (debug()) plugin.getLogger().log(Level.INFO, "Force rejoin enabled - adding all online players to tournament " + identifier);
+            
+            // Multi-server: Publish force rejoin event to all servers
+            if (isMultiServer && isMaster) {
+                multiServerManager.publishForceRejoin(identifier);
+            }
+            
+            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                int rejoinedCount = 0;
+                for (org.bukkit.entity.Player onlinePlayer : Bukkit.getOnlinePlayers()) {
+                    // Check if player has permission (if required)
+                    if (participationPermission != null && !onlinePlayer.hasPermission(participationPermission)) {
+                        continue;
+                    }
+                    
+                    // Check if player is in a disabled world
+                    if (disabledWorlds.contains(onlinePlayer.getWorld().getName())) {
+                        continue;
+                    }
+                    
+                    // Check if player's gamemode is disabled
+                    if (disabledGamemodes.contains(onlinePlayer.getGameMode())) {
+                        continue;
+                    }
+                    
+                    // Add player to tournament if not already participating
+                    if (!participants.containsKey(onlinePlayer.getUniqueId())) {
+                        addParticipant(onlinePlayer.getUniqueId(), 0, true);
+                        
+                        // Execute join actions for the player
+                        if (participationActions != null && !participationActions.isEmpty()) {
+                            actionManager.executeActions(onlinePlayer, participationActions);
+                        }
+                        
+                        rejoinedCount++;
+                        if (debug()) plugin.getLogger().log(Level.INFO, "Force rejoined player: " + onlinePlayer.getName());
+                    }
+                }
+                if (debug()) plugin.getLogger().log(Level.INFO, "Force rejoined " + rejoinedCount + " player(s) to tournament " + identifier + " on this server");
+            }, 20L);  // Wait 1 second after start to ensure everything is initialized
+        }
+        
         if (debug()) plugin.getLogger().log(Level.INFO, "Tournament has been started.");
     }
 
@@ -150,39 +223,129 @@ public class Tournament {
     public void stop() {
         if (debug()) plugin.getLogger().log(Level.INFO, "Executing tournament stop.");
         if (status != TournamentStatus.ACTIVE) throw new IllegalStateException("Attempted to stop a Tournament that is not ACTIVE");
-        status = TournamentStatus.ENDED;
         
-        if (updateTask != null) updateTask.cancel();
-        update();
+        // Multi-server: Only master server can stop and distribute rewards
+        MultiServerManager multiServerManager = plugin.getMultiServerManager();
+        boolean isMultiServer = multiServerManager != null && multiServerManager.isEnabled();
+        boolean isMaster = multiServerManager != null && multiServerManager.isMasterServer();
+        
+        if (isMultiServer && !isMaster) {
+            // Non-master servers only update state, don't distribute rewards
+            if (debug()) plugin.getLogger().log(Level.INFO, "Non-master server stopping tournament (state only).");
+            status = TournamentStatus.ENDED;
+            if (updateTask != null) updateTask.cancel();
+            
+            // Clear ONLY local participants (memory), don't touch Redis or MySQL
+            // Master server will handle clearing Redis after distributing rewards
+            participants.clear();
+            sortedParticipants.clear();
+            if (debug()) plugin.getLogger().log(Level.INFO, "Cleared local participants on non-master server (memory only).");
+            
+            return;
+        }
+        
+        // Acquire distributed lock for safe shutdown
+        if (isMultiServer && !multiServerManager.acquireTournamentLock(identifier, 30)) {
+            plugin.getLogger().warning("Failed to acquire lock for stopping tournament " + identifier);
+            return;
+        }
+        
+        try {
+            if (debug()) plugin.getLogger().log(Level.INFO, "[STOP DEBUG] Entered try block - Master server stopping tournament");
+            status = TournamentStatus.ENDED;
+            
+            if (updateTask != null) updateTask.cancel();
+            if (debug()) plugin.getLogger().log(Level.INFO, "[STOP DEBUG] Calling update() method");
+            update();
 
-        Bukkit.getPluginManager().callEvent(new TournamentEndEvent(this, new TournamentData(identifier, gameUniqueId, new LinkedHashMap<>(sortedParticipants))));
-
-        if (challenge) return;
-
-        for (int position : rewards.keySet()) {
-            OfflinePlayer player = getPlayerFromPosition(position);
-            if (player == null) continue;
-            if (player.isOnline()) {
-                Bukkit.getScheduler().runTask(plugin, () -> actionManager.executeActions(player.getPlayer(), rewards.get(position)));
-                if (debug()) plugin.getLogger().log(Level.INFO, "Executed end actions for " + player.getName() + "(" + player.getUniqueId() + ")");
-                continue;
+            // Multi-server: Get final leaderboard from Redis
+            if (debug()) plugin.getLogger().log(Level.INFO, "[STOP DEBUG] About to fetch leaderboard from Redis. isMultiServer=" + isMultiServer);
+            if (isMultiServer) {
+                Map<UUID, Integer> syncedLeaderboard = multiServerManager.getSyncedLeaderboard(identifier);
+                if (debug()) plugin.getLogger().log(Level.INFO, "[STOP DEBUG] Fetched leaderboard from Redis: " + syncedLeaderboard.size() + " players");
+                if (!syncedLeaderboard.isEmpty()) {
+                    sortedParticipants = syncedLeaderboard;
+                    if (debug()) plugin.getLogger().log(Level.INFO, "[STOP DEBUG] Updated sortedParticipants with Redis data");
+                }
             }
 
-            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-                for (String action : rewards.get(position)) {
-                    storageHandler.addActionToQueue(player.getUniqueId().toString(), action);
-                    if (debug()) plugin.getLogger().log(Level.INFO, "Queued end actions for " + player.getName() + "(" + player.getUniqueId() + ")");
+            if (debug()) plugin.getLogger().log(Level.INFO, "[STOP DEBUG] Calling TournamentEndEvent");
+            Bukkit.getPluginManager().callEvent(new TournamentEndEvent(this, new TournamentData(identifier, gameUniqueId, new LinkedHashMap<>(sortedParticipants))));
+
+            if (debug()) plugin.getLogger().log(Level.INFO, "[Reward Debug] Challenge mode: " + challenge + ", Rewards size: " + rewards.size() + ", Sorted participants: " + sortedParticipants.size());
+
+            if (challenge) {
+                // Publish lifecycle event for challenges too
+                if (isMultiServer) {
+                    multiServerManager.publishLifecycleEvent("STOP", identifier);
+                    multiServerManager.publishStateChange(identifier, "ENDED");
                 }
-            });
-        }
+                return;
+            }
 
-        if (!endActions.isEmpty()) {
-            if (debug()) plugin.getLogger().log(Level.INFO, "Executing end actions.");
-            Bukkit.getScheduler().runTask(plugin, () -> actionManager.executeActions(null, endActions));
-        }
-        if (debug()) plugin.getLogger().log(Level.INFO, "Tournament has been stopped.");
+            // Distribute rewards (ONLY on master server)
+            if (debug()) plugin.getLogger().log(Level.INFO, "[Reward Debug] Starting reward distribution for " + rewards.size() + " positions");
+            for (int position : rewards.keySet()) {
+                if (debug()) plugin.getLogger().log(Level.INFO, "[Reward Debug] Processing position " + position);
+                OfflinePlayer player = getPlayerFromPosition(position);
+                if (debug()) plugin.getLogger().log(Level.INFO, "[Reward Debug] Player for position " + position + ": " + (player != null ? player.getName() : "NULL"));
+                if (player == null) continue;
+                
+                // Multi-server: Check if reward was already delivered
+                if (isMultiServer && multiServerManager.isRewardDelivered(identifier, player.getUniqueId(), position)) {
+                    if (debug()) plugin.getLogger().log(Level.INFO, "Reward already delivered to " + player.getName() + " for position " + position);
+                    continue;
+                }
+                
+                if (player.isOnline()) {
+                    Bukkit.getScheduler().runTask(plugin, () -> actionManager.executeActions(player.getPlayer(), rewards.get(position)));
+                    if (debug()) plugin.getLogger().log(Level.INFO, "Executed end actions for " + player.getName() + "(" + player.getUniqueId() + ")");
+                } else {
+                    Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                        for (String action : rewards.get(position)) {
+                            storageHandler.addActionToQueue(player.getUniqueId().toString(), action);
+                            if (debug()) plugin.getLogger().log(Level.INFO, "Queued end actions for " + player.getName() + "(" + player.getUniqueId() + ")");
+                        }
+                    });
+                }
+                
+                // Multi-server: Mark reward as delivered
+                if (isMultiServer) {
+                    multiServerManager.markRewardDelivered(identifier, player.getUniqueId(), position);
+                }
+            }
 
-        clearParticipants();
+            if (!endActions.isEmpty()) {
+                if (debug()) plugin.getLogger().log(Level.INFO, "Executing end actions.");
+                Bukkit.getScheduler().runTask(plugin, () -> actionManager.executeActions(null, endActions));
+            }
+            
+            // Multi-server: Publish lifecycle event
+            if (isMultiServer) {
+                multiServerManager.publishLifecycleEvent("STOP", identifier);
+                multiServerManager.publishStateChange(identifier, "ENDED");
+            }
+            
+            if (debug()) plugin.getLogger().log(Level.INFO, "Tournament has been stopped.");
+
+            // Delay clearing participants to ensure all rewards are distributed first
+            // This is critical for automatic tournament endings where rewards are scheduled asynchronously
+            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                clearParticipants();
+                
+                // Multi-server: Clear tournament data from Redis after participants are cleared
+                if (isMultiServer) {
+                    multiServerManager.clearTournamentData(identifier);
+                    if (debug()) plugin.getLogger().log(Level.INFO, "Cleared tournament data from Redis for " + identifier);
+                }
+            }, 40L);  // Wait 2 seconds (40 ticks) for all scheduled rewards to execute
+            
+        } finally {
+            // Always release lock
+            if (isMultiServer) {
+                multiServerManager.releaseTournamentLock(identifier);
+            }
+        }
     }
 
     /**
@@ -207,16 +370,44 @@ public class Tournament {
      * Clears all participants from the target tournament.
      */
     public void clearParticipants() {
-        if (debug()) plugin.getLogger().log(Level.INFO, "Clearing participants for", identifier);
+        clearParticipants(true);
+    }
+
+    /**
+     * Clear all participants from the tournament and storage
+     * @param publishClearEvent Whether to publish the tournament clear event to other servers
+     */
+    public void clearParticipants(boolean publishClearEvent) {
+        if (debug()) plugin.getLogger().log(Level.INFO, "Clearing participants for " + identifier);
         participants.clear();
         sortedParticipants.clear();
         storageHandler.clearParticipants(identifier);
+        
+        // Multi-server: Clear all scores from Redis and notify all servers
+        MultiServerManager multiServerManager = plugin.getMultiServerManager();
+        if (multiServerManager != null && multiServerManager.isEnabled()) {
+            multiServerManager.clearTournamentScores(identifier);
+            if (publishClearEvent) {
+                multiServerManager.publishTournamentClear(identifier);
+                if (debug()) plugin.getLogger().log(Level.INFO, "[Redis Debug] Cleared all scores and published tournament clear event for " + identifier);
+            } else {
+                if (debug()) plugin.getLogger().log(Level.INFO, "[Redis Debug] Cleared all scores (no publish event) for " + identifier);
+            }
+        }
     }
 
     public void clearParticipant(UUID uuid) {
         participants.remove(uuid);
         sortedParticipants.remove(uuid);
         storageHandler.clearParticipant(identifier, uuid);
+        
+        // Multi-server: Clear from Redis cache and notify other servers
+        MultiServerManager multiServerManager = plugin.getMultiServerManager();
+        if (multiServerManager != null && multiServerManager.isEnabled()) {
+            multiServerManager.clearPlayerScore(identifier, uuid);
+            multiServerManager.publishPlayerClear(identifier, uuid);
+            if (debug()) plugin.getLogger().log(Level.INFO, "[Redis Debug] Cleared score for " + uuid + " in tournament " + identifier);
+        }
     }
 
     // Start of TournamentFactory methods //
@@ -287,6 +478,10 @@ public class Tournament {
 
     void setZoneId(ZoneId zoneId) {
         this.zoneId = zoneId;
+    }
+
+    void setForceRejoin(boolean forceRejoin) {
+        this.forceRejoin = forceRejoin;
     }
 
     // End of TournamentFactory methods //
@@ -376,10 +571,32 @@ public class Tournament {
     }
 
     public void addScore(UUID uuid, int amount, boolean replace) {
+        addScore(uuid, amount, replace, true);
+    }
+    
+    /**
+     * Adds or sets a score for a player
+     * @param uuid Player UUID
+     * @param amount Score amount
+     * @param replace If true, replace the score; if false, add to existing score
+     * @param syncToRedis If true, sync to Redis (for local score changes); if false, skip sync (for remote updates)
+     */
+    public void addScore(UUID uuid, int amount, boolean replace, boolean syncToRedis) {
+        int newScore;
         if (participants.containsKey(uuid)) {
-            participants.put(uuid, replace ? amount : participants.get(uuid) + amount);
+            newScore = replace ? amount : participants.get(uuid) + amount;
+            participants.put(uuid, newScore);
         } else {
+            newScore = amount;
             participants.put(uuid, amount);
+        }
+        
+        // Multi-server: Sync score to Redis network (only if syncToRedis is true)
+        if (syncToRedis) {
+            MultiServerManager multiServerManager = plugin.getMultiServerManager();
+            if (multiServerManager != null && multiServerManager.isEnabled()) {
+                multiServerManager.syncScoreToNetwork(identifier, uuid, newScore);
+            }
         }
 
         if (hasFinishedChallenge(uuid)) {
@@ -461,6 +678,10 @@ public class Tournament {
 
     public List<String> getParticipationActions() {
         return participationActions;
+    }
+
+    public boolean hasParticipant(UUID uuid) {
+        return participants.containsKey(uuid);
     }
 
     public String getIdentifier() {
@@ -545,6 +766,17 @@ public class Tournament {
 
     public void setStatus(TournamentStatus status) {
         this.status = status;
+    }
+    
+    /**
+     * Updates sorted participants from synced data (used by multi-server)
+     */
+    public void updateSortedParticipantsFromSync(Map<UUID, Integer> syncedData) {
+        this.sortedParticipants = new LinkedHashMap<>(syncedData);
+    }
+
+    public boolean isForceRejoin() {
+        return forceRejoin;
     }
 
     public boolean debug() {

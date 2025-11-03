@@ -16,11 +16,17 @@ general:
     - "&f/tournament info <tournament> &8- &7&oDisplay information about the tournament"
     - "&f/tournament clear <tournament> &8- &7&oClear all users in a tournament"
     - "&f/tournament clearplayer <player> <tournament> &8- &7&oClear specific user from a tournament"
+    - "&f/tournament set <player> <tournament> <points> &8- &7&oSet player score in a tournament"
     - ""
 
 placeholders:
   # This shows up when a player hasn't been assigned to a placeholder yet.
   no_player: "N/A"
+
+multi_server:
+  not_master_server: "&cThis command can only be executed on the master server!"
+  current_server: "&7Current server: &e{SERVER}"
+  master_required: "&7Master server required: &aYes"
 
 tournament:
   force_updated_tournaments: "{PREFIX} &aYou have forcefully updated all active tournaments."
@@ -39,3 +45,7 @@ tournament:
 
   force_join_player: "{PREFIX} &fYou have forcefully added {PLAYER} to {TOURNAMENT}"
   force_join_all: "{PREFIX} &fYou have forcefully added all online players to {TOURNAMENT}"
+  
+  points_set: "{PREFIX} &aYou have set &f{PLAYER}&a's score in {TOURNAMENT} to &f{POINTS} &apoints."
+  player_not_in_tournament: "{PREFIX} &cThe player {PLAYER} is not participating in {TOURNAMENT}."
+  invalid_points_amount: "{PREFIX} &cInvalid points amount. Must be a positive number."

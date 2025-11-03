@@ -6,6 +6,7 @@
 package net.zithium.tournaments.task;
 
 import net.zithium.tournaments.XLTournamentsPlugin;
+import net.zithium.tournaments.multiserver.MultiServerManager;
 import net.zithium.tournaments.tournament.Tournament;
 import net.zithium.tournaments.tournament.TournamentManager;
 import net.zithium.tournaments.tournament.TournamentStatus;
@@ -20,12 +21,24 @@ public class TournamentUpdateTask extends BukkitRunnable {
 
     private static final JavaPlugin JAVA_PLUGIN = JavaPlugin.getProvidingPlugin(XLTournamentsPlugin.class);
     private final TournamentManager tournamentManager;
+    private final XLTournamentsPlugin plugin;
 
     public TournamentUpdateTask(TournamentManager tournamentManager) {
         this.tournamentManager = tournamentManager;
+        this.plugin = (XLTournamentsPlugin) JAVA_PLUGIN;
     }
 
     public void run() {
+        // Multi-server: Only master server should manage tournament lifecycle (start/stop)
+        MultiServerManager multiServerManager = plugin.getMultiServerManager();
+        boolean isMultiServer = multiServerManager != null && multiServerManager.isEnabled();
+        boolean isMaster = multiServerManager != null && multiServerManager.isMasterServer();
+        
+        // If multi-server is enabled and this is not the master, skip lifecycle management
+        if (isMultiServer && !isMaster) {
+            return;
+        }
+        
         Iterator<Tournament> iterator = tournamentManager.getTournaments().stream().filter(tournament -> tournament.getStatus() != TournamentStatus.ENDED).iterator(); // Filters out already ended tournaments.
         while (iterator.hasNext()) {
             Tournament tournament = iterator.next();

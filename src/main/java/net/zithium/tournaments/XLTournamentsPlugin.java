@@ -8,6 +8,9 @@ import net.zithium.tournaments.discord.WebhookListener;
 import net.zithium.tournaments.hook.HookManager;
 import net.zithium.tournaments.hook.hooks.PlaceholderAPIHook;
 import net.zithium.tournaments.menu.MenuManager;
+import net.zithium.tournaments.multiserver.MultiServerManager;
+import net.zithium.tournaments.multiserver.RedisManager;
+import net.zithium.tournaments.multiserver.ScoreSyncTask;
 import net.zithium.tournaments.objective.ObjectiveManager;
 import net.zithium.tournaments.objective.XLObjective;
 import net.zithium.tournaments.storage.StorageManager;
@@ -33,6 +36,9 @@ public final class XLTournamentsPlugin extends JavaPlugin implements XLTournamen
     private ObjectiveManager objectiveManager;
     private MenuManager menuManager;
     private HookManager hookManager;
+    private RedisManager redisManager;
+    private MultiServerManager multiServerManager;
+    private ScoreSyncTask scoreSyncTask;
     private static boolean debugMode;
 
     private ConfigHandler messagesFile, menuFile;
@@ -57,6 +63,35 @@ public final class XLTournamentsPlugin extends JavaPlugin implements XLTournamen
         (hookManager = new HookManager(this)).onEnable();
         (storageManager = new StorageManager(this)).onEnable();
         (actionManager = new ActionManager(this)).onEnable();
+        
+        // Initialize multi-server components
+        if (getConfig().getBoolean("multi_server.enabled", false)) {
+            getLogger().info("Initializing multi-server mode...");
+            
+            // Validate MySQL is being used
+            String storageType = getConfig().getString("storage.type", "SQLITE");
+            if (!storageType.equalsIgnoreCase("MYSQL")) {
+                getLogger().severe("=================================================");
+                getLogger().severe("ERROR: Multi-server mode requires MYSQL storage!");
+                getLogger().severe("Please set storage.type to MYSQL in config.yml");
+                getLogger().severe("Multi-server mode will be DISABLED.");
+                getLogger().severe("=================================================");
+                getConfig().set("multi_server.enabled", false);
+            } else {
+                redisManager = new RedisManager(this);
+                redisManager.onEnable();
+                
+                multiServerManager = new MultiServerManager(this, redisManager);
+                
+                // Start score sync task
+                if (multiServerManager.isEnabled()) {
+                    int pushInterval = getConfig().getInt("multi_server.sync.score_push_interval", 100);
+                    scoreSyncTask = new ScoreSyncTask(this, multiServerManager);
+                    scoreSyncTask.runTaskTimerAsynchronously(this, pushInterval, pushInterval);
+                    getLogger().info("Score sync task started (interval: " + (pushInterval / 20) + "s)");
+                }
+            }
+        }
 
         objectiveManager = new ObjectiveManager(this);
         tournamentManager = new TournamentManager(this);
@@ -92,12 +127,24 @@ public final class XLTournamentsPlugin extends JavaPlugin implements XLTournamen
     public void onDisable() {
         Bukkit.getOnlinePlayers().stream().filter(player -> player.getOpenInventory().getTopInventory().getHolder() instanceof BaseGui).forEach(HumanEntity::closeInventory);
 
+        // Stop score sync task
+        if (scoreSyncTask != null) {
+            scoreSyncTask.cancel();
+            scoreSyncTask.forceFlush(); // Flush any pending updates
+            getLogger().info("Score sync task stopped and flushed.");
+        }
+
         if (tournamentManager != null) {
             tournamentManager.onDisable(false);
         }
 
         if (storageManager != null) {
             storageManager.onDisable();
+        }
+        
+        // Shutdown Redis connection
+        if (redisManager != null) {
+            redisManager.onDisable();
         }
     }
 
@@ -146,6 +193,18 @@ public final class XLTournamentsPlugin extends JavaPlugin implements XLTournamen
 
     public ObjectiveManager getObjectiveManager() {
         return objectiveManager;
+    }
+    
+    public RedisManager getRedisManager() {
+        return redisManager;
+    }
+    
+    public MultiServerManager getMultiServerManager() {
+        return multiServerManager;
+    }
+    
+    public ScoreSyncTask getScoreSyncTask() {
+        return scoreSyncTask;
     }
 
     public ConfigHandler getMenuFile() {

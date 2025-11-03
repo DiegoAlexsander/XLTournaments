@@ -149,6 +149,11 @@ public class TournamentManager {
             }
 
             for (Tournament tournament : getTournaments()) {
+                // Only add participants if tournament is ACTIVE
+                if (tournament.getStatus() != TournamentStatus.ACTIVE) {
+                    continue;
+                }
+                
                 int score = handler.getPlayerScore(tournament.getIdentifier(), uuid.toString());
                 if (score > -1) {
                     tournament.addParticipant(uuid, score, false);

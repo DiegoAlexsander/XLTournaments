@@ -126,5 +126,30 @@ public interface StorageHandler {
      * @param score The score
      */
     void setPlayerScore(String identifier, String uuid, int score);
+    
+    /**
+     * Checks if a tournament reward has been delivered to a player
+     * (Used for multi-server duplicate prevention)
+     *
+     * @param tournamentId The ID of the tournament
+     * @param uuid The UUID of the player
+     * @param position The position/rank
+     * @return true if reward was already delivered
+     */
+    default boolean isRewardDelivered(String tournamentId, String uuid, int position) {
+        return false; // Default implementation for backwards compatibility
+    }
+    
+    /**
+     * Marks a tournament reward as delivered
+     * (Used for multi-server duplicate prevention)
+     *
+     * @param tournamentId The ID of the tournament
+     * @param uuid The UUID of the player
+     * @param position The position/rank
+     */
+    default void markRewardDelivered(String tournamentId, String uuid, int position) {
+        // Default implementation for backwards compatibility
+    }
 
 }

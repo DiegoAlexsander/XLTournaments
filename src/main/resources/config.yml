@@ -2,6 +2,74 @@
 # Author: Zithium Studios
 # Copyright (c) Lewis D 2021-2022, Zithium Studios 2023. All Rights Reserved.
 
+# ===================================
+#  MULTI-SERVER CONFIGURATION
+# ===================================
+multi_server:
+  # Enable multi-server mode (requires Redis and MySQL)
+  # WARNING: SQLite is NOT supported in multi-server mode!
+  enabled: false
+  
+  # Unique identifier for this server (MUST be unique across your network)
+  # Examples: lobby, survival, skyblock, minigames, creative
+  # Use lowercase and no special characters
+  server_id: "lobby"
+  
+  # Is this the MASTER server?
+  # IMPORTANT: Only ONE server in your network should have this set to true!
+  # The master server is responsible for:
+  #  - Starting and stopping tournaments
+  #  - Distributing rewards to winners
+  #  - Sending Discord webhooks (no duplicates!)
+  #  - Managing tournament lifecycle
+  # Non-master servers only contribute scores and sync data.
+  master: true
+  
+  # Redis Configuration (required for multi-server mode)
+  redis:
+    # Redis server hostname or IP
+    host: "localhost"
+    # Redis server port (default: 6379)
+    port: 6379
+    # Redis username (leave empty if using Redis 5 or no ACL authentication)
+    # Only required for Redis 6+ with ACL (Access Control List)
+    username: ""
+    # Redis password (leave empty if no password)
+    password: ""
+    # Use SSL connection
+    ssl: false
+    # Redis key prefix (all keys will be prefixed with this)
+    # This helps organize and isolate XLTournaments data in Redis
+    # Default: "xltournaments:" - DO NOT change unless you know what you're doing
+    # Required ACL permission: ~xltournaments:*
+    key_prefix: "xltournaments:"
+    # Connection timeout in milliseconds
+    timeout: 2000
+    # Connection pool size (increase for high-traffic servers)
+    pool_size: 10
+    # Redis database index (0-15, use different index per plugin if needed)
+    database: 0
+    
+  # Synchronization Settings
+  sync:
+    # How often to push local scores to Redis (in ticks, 20 ticks = 1 second)
+    # Lower = more real-time, Higher = less network traffic
+    # Recommended: 100 (5 seconds)
+    score_push_interval: 100
+    
+    # How often to pull and update leaderboard from Redis (in ticks)
+    # Lower = more up-to-date leaderboard, Higher = less database queries
+    # Recommended: 200 (10 seconds)
+    leaderboard_pull_interval: 200
+    
+    # Batch size for MySQL updates (how many score updates to group together)
+    # Higher = better performance, but more data loss if server crashes
+    # Recommended: 50
+    batch_size: 50
+    
+    # Enable verbose logging for multi-server operations (for debugging)
+    debug: false
+
 storage:
   # Valid types are SQLITE or MYSQL.
   # It is not currently possible to automatically migrate from one to another.
@@ -39,8 +107,8 @@ discord_webhook:
 # Command aliases to the main /tournament command
 # ** You will need to restart your server if you edit this list **
 command_aliases:
-  - xlt
   - tournaments
+  - t
 
 # Should we hook into TokenEnchant explosive event for BLOCK_BREAK objective?
 tokenenchant_explode_event: false

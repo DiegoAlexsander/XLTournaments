@@ -34,6 +34,13 @@ dependencies {
     implementation('dev.triumphteam:triumph-gui:3.1.11')
 
     implementation('org.bstats:bstats-bukkit:3.0.2')
+    
+    // Redis for Multi-Server Support
+    implementation('redis.clients:jedis:5.0.2')
+    implementation('org.apache.commons:commons-pool2:2.12.0')
+    
+    // JSON Processing
+    implementation('com.google.code.gson:gson:2.10.1')
     //implementation('net.zithium.library:ZithiumLibrary:2.1.12')
 
     // Adventure
@@ -84,6 +91,9 @@ shadowJar {
     relocate 'org.bstats', 'net.zithium.tournaments.libs.metrics' // bStats
    // relocate 'net.zithium.library', 'net.zithium.tournaments.libs.library' // ZithiumLibrary
     relocate 'com.cryptomorin.xseries', 'net.zithium.tournaments.libs.xseries' // XSound, XMaterial (TEMPORARY)
+    relocate 'redis.clients', 'net.zithium.tournaments.libs.redis' // Redis (Jedis)
+    relocate 'org.apache.commons.pool2', 'net.zithium.tournaments.libs.pool2' // Commons Pool2
+    relocate 'com.google.gson', 'net.zithium.tournaments.libs.gson' // Gson
 
     relocate "net.kyori.adventure", "net.zithium.tournaments.libs.adventure"
 

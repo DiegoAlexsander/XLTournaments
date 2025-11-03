@@ -48,6 +48,7 @@ public abstract class XLObjective implements Listener {
      *   <li>The player has not already finished the tournament's challenge.</li>
      *   <li>The player's current world is not in the tournament's disabled worlds list.</li>
      *   <li>The player's current game mode is not in the tournament's disabled game modes list.</li>
+     *   <li>(Multi-server) The server and world are enabled for this tournament.</li>
      * </ul>
      *
      * @param tournament the tournament to check participation and restrictions against
@@ -57,10 +58,37 @@ public abstract class XLObjective implements Listener {
      */
     public boolean canExecute(Tournament tournament, Player player) {
         UUID uuid = player.getUniqueId();
-        return tournament.isParticipant(uuid)
-                && !tournament.hasFinishedChallenge(uuid)
-                && !tournament.getDisabledWorlds().contains(player.getWorld().getName())
-                && !tournament.getDisabledGamemodes().contains(player.getGameMode());
+        
+        // Basic checks
+        if (!tournament.isParticipant(uuid)) {
+            return false;
+        }
+        
+        if (tournament.hasFinishedChallenge(uuid)) {
+            return false;
+        }
+        
+        if (tournament.getDisabledGamemodes().contains(player.getGameMode())) {
+            return false;
+        }
+        
+        // Multi-server validation
+        XLTournamentsPlugin plugin = (XLTournamentsPlugin) JavaPlugin.getProvidingPlugin(XLTournamentsPlugin.class);
+        net.zithium.tournaments.multiserver.MultiServerManager multiServerManager = plugin.getMultiServerManager();
+        
+        if (multiServerManager != null && multiServerManager.isEnabled()) {
+            // In multi-server mode, use enabled_servers configuration
+            if (!multiServerManager.canContribute(tournament, player)) {
+                return false;
+            }
+        } else {
+            // In single-server mode, use legacy disabled_worlds
+            if (tournament.getDisabledWorlds().contains(player.getWorld().getName())) {
+                return false;
+            }
+        }
+        
+        return true;
     }
 
 

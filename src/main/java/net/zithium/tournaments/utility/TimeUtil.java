@@ -122,6 +122,12 @@ public class TimeUtil {
             case HOURLY:
                 time = time.withMinute(0).withSecond(0).withNano(0);
                 break;
+            case TEST:
+                // Rounds down to the nearest 5-minute interval (e.g., 14:23 -> 14:20, 14:37 -> 14:35)
+                int currentMinute = time.getMinute();
+                int roundedMinute = (currentMinute / 5) * 5;
+                time = time.withMinute(roundedMinute).withSecond(0).withNano(0);
+                break;
         }
         return time;
     }
@@ -142,6 +148,12 @@ public class TimeUtil {
                 break;
             case HOURLY:
                 time = time.withMinute(59).withSecond(59).withNano(999999999);
+                break;
+            case TEST:
+                // Ends at the next 5-minute mark minus 1 second (e.g., 14:20 -> 14:24:59)
+                int currentMinute = time.getMinute();
+                int roundedMinute = (currentMinute / 5) * 5;
+                time = time.withMinute(roundedMinute + 4).withSecond(59).withNano(999999999);
                 break;
         }
         return time;
