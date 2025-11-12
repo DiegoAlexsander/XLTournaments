@@ -297,38 +297,8 @@ public class RedisMessageListener extends JedisPubSub {
                 return;
             }
 
-            int rejoinedCount = 0;
-            for (org.bukkit.entity.Player onlinePlayer : Bukkit.getOnlinePlayers()) {
-                // Check if player has permission (if required)
-                if (tournament.getParticipationPermission() != null 
-                    && !onlinePlayer.hasPermission(tournament.getParticipationPermission())) {
-                    continue;
-                }
-
-                // Check if player is in a disabled world
-                if (tournament.getDisabledWorlds().contains(onlinePlayer.getWorld().getName())) {
-                    continue;
-                }
-
-                // Check if player's gamemode is disabled
-                if (tournament.getDisabledGamemodes().contains(onlinePlayer.getGameMode())) {
-                    continue;
-                }
-
-                // Add player to tournament if not already participating
-                if (!tournament.hasParticipant(onlinePlayer.getUniqueId())) {
-                    tournament.addParticipant(onlinePlayer.getUniqueId(), 0, true);
-                    
-                    // Execute join actions for the player
-                    if (tournament.getParticipationActions() != null && !tournament.getParticipationActions().isEmpty()) {
-                        plugin.getActionManager().executeActions(onlinePlayer, tournament.getParticipationActions());
-                    }
-                    
-                    rejoinedCount++;
-                }
-            }
-
-            debugLog("Force rejoined " + rejoinedCount + " player(s) to tournament " + tournamentId);
+            // Delegate to the centralized force rejoin method
+            tournament.executeForceRejoin();
         });
     }
 

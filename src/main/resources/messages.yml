@@ -17,6 +17,7 @@ general:
     - "&f/tournament clear <tournament> &8- &7&oClear all users in a tournament"
     - "&f/tournament clearplayer <player> <tournament> &8- &7&oClear specific user from a tournament"
     - "&f/tournament set <player> <tournament> <points> &8- &7&oSet player score in a tournament"
+    - "&f/tournament cleanlogs &8- &7&oManually clean old tournament logs"
     - ""
 
 placeholders:

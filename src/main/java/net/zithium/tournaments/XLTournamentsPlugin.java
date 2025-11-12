@@ -7,6 +7,9 @@ import net.zithium.tournaments.config.ConfigHandler;
 import net.zithium.tournaments.discord.WebhookListener;
 import net.zithium.tournaments.hook.HookManager;
 import net.zithium.tournaments.hook.hooks.PlaceholderAPIHook;
+import net.zithium.tournaments.logging.LogCleanupTask;
+import net.zithium.tournaments.logging.TournamentLogTask;
+import net.zithium.tournaments.logging.TournamentLogger;
 import net.zithium.tournaments.menu.MenuManager;
 import net.zithium.tournaments.multiserver.MultiServerManager;
 import net.zithium.tournaments.multiserver.RedisManager;
@@ -39,6 +42,9 @@ public final class XLTournamentsPlugin extends JavaPlugin implements XLTournamen
     private RedisManager redisManager;
     private MultiServerManager multiServerManager;
     private ScoreSyncTask scoreSyncTask;
+    private TournamentLogger tournamentLogger;
+    private TournamentLogTask tournamentLogTask;
+    private LogCleanupTask logCleanupTask;
     private static boolean debugMode;
 
     private ConfigHandler messagesFile, menuFile;
@@ -97,6 +103,27 @@ public final class XLTournamentsPlugin extends JavaPlugin implements XLTournamen
         tournamentManager = new TournamentManager(this);
         menuManager = new MenuManager(this);
 
+        // Initialize tournament logging system
+        tournamentLogger = new TournamentLogger(this);
+        if (tournamentLogger.isEnabled()) {
+            tournamentLogTask = new TournamentLogTask(this, tournamentLogger);
+            tournamentLogTask.runTaskTimerAsynchronously(this, 20L * 60L, 20L * 60L); // Check every minute
+            getLogger().info("Tournament logging system started.");
+            
+            // Initialize log cleanup task
+            if (getConfig().getBoolean("tournament_logging.cleanup.enabled", true)) {
+                logCleanupTask = new LogCleanupTask(this, tournamentLogger.getLogDirectory());
+                
+                // Get cleanup interval in hours (default: 24 hours)
+                int cleanupInterval = getConfig().getInt("tournament_logging.cleanup.check_interval", 24);
+                long intervalTicks = 20L * 60L * 60L * cleanupInterval; // Convert hours to ticks
+                
+                // Start cleanup task (first run after 1 hour, then every X hours)
+                logCleanupTask.runTaskTimerAsynchronously(this, 20L * 60L * 60L, intervalTicks);
+                getLogger().info("Tournament log cleanup task started (interval: " + cleanupInterval + " hours).");
+            }
+        }
+
         // Load Command Manager
         CommandManager commandManager = new CommandManager(this, true);
         commandManager.getMessageHandler().register("cmd.no.permission", Messages.NO_PERMISSION::send);
@@ -126,6 +153,18 @@ public final class XLTournamentsPlugin extends JavaPlugin implements XLTournamen
     @Override
     public void onDisable() {
         Bukkit.getOnlinePlayers().stream().filter(player -> player.getOpenInventory().getTopInventory().getHolder() instanceof BaseGui).forEach(HumanEntity::closeInventory);
+
+        // Stop tournament log task
+        if (tournamentLogTask != null) {
+            tournamentLogTask.cancel();
+            getLogger().info("Tournament logging task stopped.");
+        }
+
+        // Stop log cleanup task
+        if (logCleanupTask != null) {
+            logCleanupTask.cancel();
+            getLogger().info("Tournament log cleanup task stopped.");
+        }
 
         // Stop score sync task
         if (scoreSyncTask != null) {
@@ -205,6 +244,18 @@ public final class XLTournamentsPlugin extends JavaPlugin implements XLTournamen
     
     public ScoreSyncTask getScoreSyncTask() {
         return scoreSyncTask;
+    }
+
+    public TournamentLogger getTournamentLogger() {
+        return tournamentLogger;
+    }
+
+    public TournamentLogTask getTournamentLogTask() {
+        return tournamentLogTask;
+    }
+
+    public LogCleanupTask getLogCleanupTask() {
+        return logCleanupTask;
     }
 
     public ConfigHandler getMenuFile() {

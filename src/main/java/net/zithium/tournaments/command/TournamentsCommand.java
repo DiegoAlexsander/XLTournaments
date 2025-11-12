@@ -75,6 +75,20 @@ public class TournamentsCommand extends CommandBase {
         Messages.RELOAD.send(sender);
     }
 
+    @SubCommand("cleanlogs")
+    @Permission({"tournaments.admin", "tournaments.command.cleanlogs"})
+    @WrongUsage("&c/tournament cleanlogs")
+    public void cleanLogsSubCommand(final CommandSender sender) {
+        if (plugin.getLogCleanupTask() == null) {
+            sender.sendMessage(ColorUtil.color("&cTournament logging system is disabled."));
+            return;
+        }
+
+        sender.sendMessage(ColorUtil.color("&aStarting tournament log cleanup..."));
+        plugin.getLogCleanupTask().forceCleanup();
+        sender.sendMessage(ColorUtil.color("&aLog cleanup task started. Check console for details."));
+    }
+
     @SubCommand("about")
     @WrongUsage("&c/tournament about")
     public void aboutSubCommand(final CommandSender sender) {

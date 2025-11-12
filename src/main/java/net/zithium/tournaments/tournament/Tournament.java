@@ -146,6 +146,12 @@ public class Tournament {
             multiServerManager.clearRewardDeliveryTracking(identifier);
         }
 
+        // Reset tournament log tracking for new tournament instance
+        if (plugin.getTournamentLogTask() != null) {
+            plugin.getTournamentLogTask().resetTournament(identifier);
+            if (debug()) plugin.getLogger().log(Level.INFO, "Reset tournament log tracking for " + identifier);
+        }
+
         // Schedule a task to periodically update the tournament (asynchronously).
         updateTask = Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, () -> {
             // If not already updating, perform the update.
@@ -167,45 +173,62 @@ public class Tournament {
         if (forceRejoin) {
             if (debug()) plugin.getLogger().log(Level.INFO, "Force rejoin enabled - adding all online players to tournament " + identifier);
             
-            // Multi-server: Publish force rejoin event to all servers
+            // Multi-server: Publish force rejoin event to all servers (including this one via Redis)
             if (isMultiServer && isMaster) {
                 multiServerManager.publishForceRejoin(identifier);
+                // Master server will receive its own event via Redis and execute then
+                // This prevents duplicate execution
+                if (debug()) plugin.getLogger().log(Level.INFO, "Published force rejoin event to Redis (will execute via listener)");
+            } else if (!isMultiServer) {
+                // Single server mode: execute directly
+                executeForceRejoin();
             }
-            
-            Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                int rejoinedCount = 0;
-                for (org.bukkit.entity.Player onlinePlayer : Bukkit.getOnlinePlayers()) {
-                    // Check if player has permission (if required)
-                    if (participationPermission != null && !onlinePlayer.hasPermission(participationPermission)) {
-                        continue;
-                    }
-                    
-                    // Check if player is in a disabled world
-                    if (disabledWorlds.contains(onlinePlayer.getWorld().getName())) {
-                        continue;
-                    }
-                    
-                    // Check if player's gamemode is disabled
-                    if (disabledGamemodes.contains(onlinePlayer.getGameMode())) {
-                        continue;
-                    }
-                    
-                    // Add player to tournament if not already participating
-                    if (!participants.containsKey(onlinePlayer.getUniqueId())) {
-                        addParticipant(onlinePlayer.getUniqueId(), 0, true);
-                        
-                        // Execute join actions for the player
-                        if (participationActions != null && !participationActions.isEmpty()) {
-                            actionManager.executeActions(onlinePlayer, participationActions);
-                        }
-                        
-                        rejoinedCount++;
-                        if (debug()) plugin.getLogger().log(Level.INFO, "Force rejoined player: " + onlinePlayer.getName());
-                    }
-                }
-                if (debug()) plugin.getLogger().log(Level.INFO, "Force rejoined " + rejoinedCount + " player(s) to tournament " + identifier + " on this server");
-            }, 20L);  // Wait 1 second after start to ensure everything is initialized
+            // Slave servers will receive the event via Redis listener
         }
+        
+        if (debug()) plugin.getLogger().log(Level.INFO, "Tournament has been started.");
+    }
+
+    /**
+     * Executes the force rejoin logic - adds all eligible online players to the tournament
+     * Called either directly (single server) or via Redis listener (multi-server)
+     */
+    public void executeForceRejoin() {
+        if (debug()) plugin.getLogger().log(Level.INFO, "Executing force rejoin for tournament " + identifier);
+        
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            int rejoinedCount = 0;
+            for (org.bukkit.entity.Player onlinePlayer : Bukkit.getOnlinePlayers()) {
+                // Check if player has permission (if required)
+                if (participationPermission != null && !onlinePlayer.hasPermission(participationPermission)) {
+                    continue;
+                }
+                
+                // Check if player is in a disabled world
+                if (disabledWorlds.contains(onlinePlayer.getWorld().getName())) {
+                    continue;
+                }
+                
+                // Check if player's gamemode is disabled
+                if (disabledGamemodes.contains(onlinePlayer.getGameMode())) {
+                    continue;
+                }
+                
+                // Add player to tournament if not already participating
+                if (!participants.containsKey(onlinePlayer.getUniqueId())) {
+                    addParticipant(onlinePlayer.getUniqueId(), 0, true);
+                    
+                    // Execute join actions for the player
+                    if (participationActions != null && !participationActions.isEmpty()) {
+                        actionManager.executeActions(onlinePlayer, participationActions);
+                    }
+                    
+                    rejoinedCount++;
+                    if (debug()) plugin.getLogger().log(Level.INFO, "Force rejoined player: " + onlinePlayer.getName());
+                }
+            }
+            if (debug()) plugin.getLogger().log(Level.INFO, "Force rejoined " + rejoinedCount + " player(s) to tournament " + identifier + " on this server");
+        }, 20L);  // Wait 1 second after start to ensure everything is initialized
         
         if (debug()) plugin.getLogger().log(Level.INFO, "Tournament has been started.");
     }
@@ -252,7 +275,6 @@ public class Tournament {
         
         try {
             if (debug()) plugin.getLogger().log(Level.INFO, "[STOP DEBUG] Entered try block - Master server stopping tournament");
-            status = TournamentStatus.ENDED;
             
             if (updateTask != null) updateTask.cancel();
             if (debug()) plugin.getLogger().log(Level.INFO, "[STOP DEBUG] Calling update() method");
@@ -268,6 +290,21 @@ public class Tournament {
                     if (debug()) plugin.getLogger().log(Level.INFO, "[STOP DEBUG] Updated sortedParticipants with Redis data");
                 }
             }
+
+            // CRITICAL: Create end log BEFORE changing status to ENDED
+            // This ensures the log captures the final state with all participants
+            // Must be synchronous to complete BEFORE Redis cleanup
+            if (plugin.getTournamentLogger() != null && plugin.getTournamentLogger().isEnabled()) {
+                if (debug()) plugin.getLogger().log(Level.INFO, "[LOG DEBUG] Creating tournament end log (synchronous)");
+                try {
+                    plugin.getTournamentLogger().logTournament(this, net.zithium.tournaments.logging.TournamentLogger.LogType.END);
+                } catch (Exception e) {
+                    plugin.getLogger().warning("Failed to create tournament end log: " + e.getMessage());
+                }
+            }
+
+            // Now set status to ENDED
+            status = TournamentStatus.ENDED;
 
             if (debug()) plugin.getLogger().log(Level.INFO, "[STOP DEBUG] Calling TournamentEndEvent");
             Bukkit.getPluginManager().callEvent(new TournamentEndEvent(this, new TournamentData(identifier, gameUniqueId, new LinkedHashMap<>(sortedParticipants))));
