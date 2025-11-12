@@ -167,6 +167,8 @@ tournament_logging:
   # Log file settings
   file:
     # Directory where logs will be saved (relative to plugin folder)
+    # Structure: tournament-logs/{tournament_name}/{log_type}/filename.txt
+    # Example: tournament-logs/block_break_tournament/hourly/block_break_tournament_hourly_12-11-2025_14-00.txt
     directory: "tournament-logs"
     # File name format (supports: {tournament}, {date}, {time}, {type})
     # Types: hourly, daily, end

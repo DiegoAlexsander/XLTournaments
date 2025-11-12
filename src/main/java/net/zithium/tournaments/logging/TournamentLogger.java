@@ -138,10 +138,20 @@ public class TournamentLogger {
     }
 
     /**
-     * Creates the log file with proper naming
+     * Creates the log file with proper naming and organized directory structure
+     * Structure: tournament-logs/{tournament_name}/{log_type}/filename.txt
      */
     private File createLogFile(Tournament tournament, LogType logType) throws IOException {
         Date now = new Date();
+        
+        // Create organized directory structure: tournament-logs/{tournament}/{type}/
+        File tournamentDir = new File(logDirectory, tournament.getIdentifier());
+        File typeDir = new File(tournamentDir, logType.name().toLowerCase());
+        
+        // Create directories if they don't exist
+        if (!typeDir.exists()) {
+            typeDir.mkdirs();
+        }
         
         String fileName = fileNameFormat
                 .replace("{tournament}", tournament.getIdentifier())
@@ -149,12 +159,7 @@ public class TournamentLogger {
                 .replace("{date}", dateFormat.format(now))
                 .replace("{time}", timeFormat.format(now));
 
-        File logFile = new File(logDirectory, fileName);
-        
-        // Create parent directories if needed
-        if (!logFile.getParentFile().exists()) {
-            logFile.getParentFile().mkdirs();
-        }
+        File logFile = new File(typeDir, fileName);
 
         return logFile;
     }

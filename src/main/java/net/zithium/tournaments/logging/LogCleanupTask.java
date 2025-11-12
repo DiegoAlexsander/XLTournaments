@@ -49,34 +49,24 @@ public class LogCleanupTask extends BukkitRunnable {
         int skippedCount = 0;
 
         try {
-            File[] logFiles = logDirectory.listFiles((dir, name) -> name.endsWith(".txt"));
+            long currentTime = System.currentTimeMillis();
+
+            // Iterate through tournament directories
+            File[] tournamentDirs = logDirectory.listFiles(File::isDirectory);
             
-            if (logFiles == null || logFiles.length == 0) {
+            if (tournamentDirs == null || tournamentDirs.length == 0) {
                 return;
             }
 
-            long currentTime = System.currentTimeMillis();
+            for (File tournamentDir : tournamentDirs) {
+                // Iterate through type directories (hourly, daily, end)
+                File[] typeDirs = tournamentDir.listFiles(File::isDirectory);
+                
+                if (typeDirs == null) continue;
 
-            for (File logFile : logFiles) {
-                try {
-                    // Check if file is empty and should be deleted
-                    if (deleteEmpty && logFile.length() == 0) {
-                        if (logFile.delete()) {
-                            plugin.getLogger().fine("Deleted empty log file: " + logFile.getName());
-                            deletedCount++;
-                        }
-                        continue;
-                    }
-
-                    // Determine log type from filename
-                    String fileName = logFile.getName();
-                    String logType = extractLogType(fileName);
+                for (File typeDir : typeDirs) {
+                    String logType = typeDir.getName().toLowerCase();
                     
-                    if (logType == null) {
-                        skippedCount++;
-                        continue;
-                    }
-
                     // Get retention days for this log type
                     int retention = retentionDays.getOrDefault(logType, -1);
                     
@@ -85,23 +75,55 @@ public class LogCleanupTask extends BukkitRunnable {
                         continue;
                     }
 
-                    // Get file creation/modification time
-                    BasicFileAttributes attrs = Files.readAttributes(logFile.toPath(), BasicFileAttributes.class);
-                    long fileTime = attrs.creationTime().toMillis();
+                    // Process log files in this type directory
+                    File[] logFiles = typeDir.listFiles((dir, name) -> name.endsWith(".txt"));
                     
-                    // Calculate age in days
-                    long ageInDays = TimeUnit.MILLISECONDS.toDays(currentTime - fileTime);
+                    if (logFiles == null) continue;
 
-                    // Delete if older than retention period
-                    if (ageInDays > retention) {
-                        if (logFile.delete()) {
-                            plugin.getLogger().fine("Deleted old " + logType + " log: " + logFile.getName() + " (age: " + ageInDays + " days)");
-                            deletedCount++;
+                    for (File logFile : logFiles) {
+                        try {
+                            // Check if file is empty and should be deleted
+                            if (deleteEmpty && logFile.length() == 0) {
+                                if (logFile.delete()) {
+                                    plugin.getLogger().fine("Deleted empty log file: " + logFile.getName());
+                                    deletedCount++;
+                                }
+                                continue;
+                            }
+
+                            // Get file creation/modification time
+                            BasicFileAttributes attrs = Files.readAttributes(logFile.toPath(), BasicFileAttributes.class);
+                            long fileTime = attrs.creationTime().toMillis();
+                            
+                            // Calculate age in days
+                            long ageInDays = TimeUnit.MILLISECONDS.toDays(currentTime - fileTime);
+
+                            // Delete if older than retention period
+                            if (ageInDays > retention) {
+                                if (logFile.delete()) {
+                                    plugin.getLogger().fine("Deleted old " + logType + " log: " + tournamentDir.getName() + "/" + logType + "/" + logFile.getName() + " (age: " + ageInDays + " days)");
+                                    deletedCount++;
+                                }
+                            }
+
+                        } catch (IOException e) {
+                            plugin.getLogger().log(Level.WARNING, "Failed to check log file: " + logFile.getName(), e);
                         }
                     }
 
-                } catch (IOException e) {
-                    plugin.getLogger().log(Level.WARNING, "Failed to check log file: " + logFile.getName(), e);
+                    // Clean up empty directories
+                    if (typeDir.listFiles() != null && typeDir.listFiles().length == 0) {
+                        if (typeDir.delete()) {
+                            plugin.getLogger().fine("Removed empty directory: " + typeDir.getPath());
+                        }
+                    }
+                }
+
+                // Clean up empty tournament directories
+                if (tournamentDir.listFiles() != null && tournamentDir.listFiles().length == 0) {
+                    if (tournamentDir.delete()) {
+                        plugin.getLogger().fine("Removed empty tournament directory: " + tournamentDir.getName());
+                    }
                 }
             }
 
@@ -113,28 +135,6 @@ public class LogCleanupTask extends BukkitRunnable {
         } catch (Exception e) {
             plugin.getLogger().log(Level.SEVERE, "Error during tournament log cleanup", e);
         }
-    }
-
-    /**
-     * Extracts the log type from filename
-     * Expected format: {tournament}_{type}_{date}_{time}.txt
-     */
-    private String extractLogType(String fileName) {
-        // Remove .txt extension
-        String nameWithoutExt = fileName.replace(".txt", "");
-        
-        // Split by underscore
-        String[] parts = nameWithoutExt.split("_");
-        
-        // Look for known log types
-        for (String part : parts) {
-            String lowerPart = part.toLowerCase();
-            if (lowerPart.equals("hourly") || lowerPart.equals("daily") || lowerPart.equals("end")) {
-                return lowerPart;
-            }
-        }
-        
-        return null;
     }
 
     /**
